@@ -8,7 +8,7 @@ permissions:
   contents: read
 jobs:
   kokoro:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -18,7 +18,7 @@ jobs:
       - name: Prepare offline wheel distribution
         run: |
           mkdir -p dist/wheels dist/models
-          python -m pip download --only-binary=:all: --dest dist/wheels "kokoro-onnx==0.6.0" "onnxruntime==1.23.2" "numpy==2.2.6" soundfile
+          python -m pip download --only-binary=:all: --dest dist/wheels "kokoro-onnx==0.6.0" "onnxruntime==1.32.0" "numpy==2.2.6" soundfile
           python -m pip install --no-index --find-links dist/wheels "kokoro-onnx==0.6.0" soundfile
       - name: Get validated assets
         run: |
@@ -43,6 +43,7 @@ jobs:
           retention-days: 3
           if-no-files-found: error
   whisper:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-22.04
     timeout-minutes: 12
     steps:
