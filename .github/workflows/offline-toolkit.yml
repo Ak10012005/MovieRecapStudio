@@ -1,0 +1,70 @@
+name: Build and validate offline media analysis tools
+on:
+  push:
+    paths:
+      - .github/workflows/offline-toolkit.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  kokoro:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Prepare offline wheel distribution
+        run: |
+          mkdir -p dist/wheels dist/models
+          python -m pip download --only-binary=:all: --dest dist/wheels "kokoro-onnx==0.6.0" "onnxruntime==1.23.2" "numpy==2.2.6" soundfile
+          python -m pip install --no-index --find-links dist/wheels "kokoro-onnx==0.6.0" soundfile
+      - name: Get validated assets
+        run: |
+          curl -fL --retry 3 -o dist/models/kokoro-v1.0.int8.onnx https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/kokoro-v1.0.int8.onnx
+          curl -fL --retry 3 -o dist/models/voices-v1.0.bin https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/voices-v1.0.bin
+          echo 'ae315a79b623f244700e4afb9246c46a26066782e049ba174bf3ba433970ee9c  dist/models/kokoro-v1.0.int8.onnx' | sha256sum -c
+          echo 'bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d  dist/models/voices-v1.0.bin' | sha256sum -c
+      - name: Test offline installation and both voices
+        run: |
+          python narrate.py --voice both --model-dir dist/models
+          cp narrate.py dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kokoro-offline-wheels
+          path: dist/wheels/
+          retention-days: 3
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kokoro-offline-models
+          path: dist/models/
+          retention-days: 3
+          if-no-files-found: error
+  whisper:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    steps:
+      - name: Build pinned CPU speech recognition CLI
+        run: |
+          git clone --depth 1 --branch v1.7.6 https://github.com/ggml-org/whisper.cpp.git
+          cmake -S whisper.cpp -B whisper.cpp/build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF
+          cmake --build whisper.cpp/build --target whisper-cli -j 4
+          mkdir -p dist/bin dist/models
+          cp whisper.cpp/build/bin/whisper-cli dist/bin/
+      - name: Get model and verify checksum
+        run: |
+          curl -fL --retry 3 -o dist/models/ggml-base.en-q5_1.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en-q5_1.bin
+          echo 'd26d7ce5a1b6e57bea5d0431b9c20ae49423c94a  dist/models/ggml-base.en-q5_1.bin' | sha1sum -c
+      - name: Test recognition of upstream sample
+        run: |
+          dist/bin/whisper-cli -m dist/models/ggml-base.en-q5_1.bin -f whisper.cpp/samples/jfk.wav -otxt -of /tmp/smoke
+          grep -qi 'country' /tmp/smoke.txt
+          cp whisper.cpp/LICENSE dist/bin/LICENSE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: whisper-offline-cpu
+          path: dist/
+          retention-days: 3
+          if-no-files-found: error
